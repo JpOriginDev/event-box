@@ -2,6 +2,28 @@
 
 All notable changes to Event Box. Install snippets are in the [README](README.md).
 
+## 1.6.0
+
+Shake to show, plus a way to hide the box without ending the session. Everything is additive and
+shake is off by default, so upgrading from 1.5.0 needs no code changes.
+
+### Added
+- **Shake to show**: `setShakeEnabled(enabled, canShakeDisabled = false, canShakeEndSession = false,
+  sensitivity = MEDIUM)`. A shake starts a session and shows the box, or shows a hidden box. With
+  `canShakeDisabled = true` a shake also hides a visible box; with `canShakeEndSession = true` it
+  turns Event Box off completely, as the close target does (session ended, log cleared); otherwise
+  it opens the panel if it is shrunk to the bubble. Read back with `isCanShakeEndSession()`.
+  `OGEventBoxShakeSensitivity` (`LIGHT`, `MEDIUM`, `HARD`) sets how hard to shake; read it back with
+  `getShakeSensitivity()`. Only a back-and-forth shake counts, so a drop, a tap or a push in one
+  direction does not trigger it. The accelerometer is read only while the app is in front, never in a build where
+  `setAvailability` does not allow the box, and needs no permission. A toast and a short vibration
+  confirm each change. Read back with `isShakeEnabled()` and `isCanShakeDisabled()`.
+- **Shake button and tip**: while shake is on, a phone button in the panel header lets the tester
+  turn the gesture off and on for the rest of the session (`OGEventBoxComponent.SHAKE_BUTTON`), and
+  a one-time tip explains the gesture (`OGEventBoxComponent.TIPS`).
+- **Hide without ending the session**: `hide()`, `show(context)`, `isHidden` and `isHiddenFlow`.
+  A hidden box keeps recording events and keeps its expiry, log and position.
+
 ## 1.5.0
 
 New options for what the box shows and where, plus the clock button and the quota notice. Everything

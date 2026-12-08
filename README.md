@@ -18,17 +18,17 @@ Think of it as **Firebase DebugView on the device itself**: no adb, no USB cable
 - No permissions needed (the background overlay is optional and opt-in).
 - `minSdk 21`, pure Kotlin, works from Java too.
 
-> **New in 1.5.0:**
-> - **Clock button**: show the time since the previous event on each row (`+1.2s`). It is **off by
->   default**; turn it on in code.
-> - **Parameter stripe**: rows that carry parameters get a teal stripe.
-> - **Quota notice**: a small pill appears when you go over Firebase's 500 event names or 25 user
->   properties.
-> - **System event names**: logging a name Firebase collects itself (like `first_open`) gets a warning.
-> - **Choose what shows**: hide any button or part, and pick how the box starts.
-> - **Choose where it shows**: `setAvailability` replaces `BuildConfig.DEBUG`.
-> - **Bubble style and panel opacity** are set in one call each.
-> - The header buttons scroll sideways, so all of them stay reachable on narrow phones.
+> **New in 1.6.0:**
+> - **Shake to show**: testers shake the phone to bring the box up, with no button in your app
+>   (`setShakeEnabled`). Optionally a shake also hides the box, or turns it off completely.
+> - **Shake sensitivity**: `LIGHT`, `MEDIUM` or `HARD`.
+> - **Hide without ending the session**: `hide()` and `show(context)` keep the log and keep recording.
+> - **Shake button and tip**: testers can turn the gesture off from the panel header.
+>
+> **New in 1.5.0:** a clock button for the time since the previous event (off by default), a
+> parameter stripe, a Firebase quota notice, system event name warnings, `setAvailability`,
+> component and start-state options, bubble style and panel opacity, and a header that scrolls on
+> narrow phones.
 >
 > **New in 1.4.2:** search (`is:warning`, `key:value`, `!exclude`), pause, share as JSON, undo for
 > Clear, source tags, duplicate merging, a configurable log size, and a remembered panel height and
@@ -106,7 +106,7 @@ In your app's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.JpOriginDev:event-box:1.5.0")
+    implementation("com.github.JpOriginDev:event-box:1.6.0")
 }
 ```
 
@@ -377,7 +377,8 @@ OGEventBoxLog
 | `setDeltaTimeShown(true)` | Start with the `+1.2s` times visible (off by default) |
 
 Parts you can hide: `LOGO`, `TITLE`, `COUNT`, `CLEAR_BUTTON`, `PIN_BUTTON`, `SHARE_BUTTON`,
-`PAUSE_BUTTON`, `SEARCH_BUTTON`, `DELTA_TIME_BUTTON`, `RESIZE_HANDLE`, `UNREAD_BADGE`, `TIPS`.
+`PAUSE_BUTTON`, `SEARCH_BUTTON`, `DELTA_TIME_BUTTON`, `RESIZE_HANDLE`, `UNREAD_BADGE`, `TIPS`,
+`SHAKE_BUTTON`.
 
 A tester can change the pin or the time display while its button is shown. Hide the button and
 your value is final.
@@ -414,6 +415,69 @@ The library does not declare `SYSTEM_ALERT_WINDOW`. Add it to your own app's man
 
 Without it, `hasOverlayPermission()` returns `false` and the box behaves as with `OFF`.
 
+## Shake to show (optional)
+
+Let testers shake the phone to bring the box up, with no button in your app:
+
+```kotlin
+OGEventBoxLog.setShakeEnabled(enabled = true)                          // a shake shows the box
+OGEventBoxLog.setShakeEnabled(enabled = true, canShakeDisabled = true) // a shake also hides it
+OGEventBoxLog.setShakeEnabled(enabled = true, canShakeEndSession = true) // a shake turns it off
+OGEventBoxLog.setShakeEnabled(
+    enabled = true,
+    canShakeDisabled = true,
+    sensitivity = OGEventBoxShakeSensitivity.LIGHT,                     // how hard to shake
+)
+```
+
+Java: `setShakeEnabled(true)`, `setShakeEnabled(true, true)`,
+`setShakeEnabled(true, false, true)` or
+`setShakeEnabled(true, true, false, OGEventBoxShakeSensitivity.LIGHT)`.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `enabled` | — | Listen for shakes. |
+| `canShakeDisabled` | `false` | A shake **hides** a visible box. The session keeps running and recording. |
+| `canShakeEndSession` | `false` | A shake **turns Event Box off**: ends the session and clears the log, like dropping the box on the close target. Wins over `canShakeDisabled`. |
+| `sensitivity` | `MEDIUM` | How hard to shake (below). |
+
+| `sensitivity` | Shake needed |
+|---|---|
+| `LIGHT` | A light shake. Good for emulators or testers who cannot shake hard. |
+| `MEDIUM` (default) | A normal, deliberate shake. |
+| `HARD` | Only a hard shake. Use it if walking or a car ride sets the box off. |
+
+| Box before the shake | What a shake does |
+|---|---|
+| Off (no session) | Starts a session for the configured duration and shows the box. A toast says "Event Box on for N min". |
+| Hidden | Shows it again. |
+| Visible, both `false` (default) | Opens the panel if it is shrunk to the bubble; otherwise nothing. |
+| Visible, `canShakeDisabled = true` | Hides it. The session keeps running and keeps recording events. |
+| Visible, `canShakeEndSession = true` | Turns Event Box off and clears the log. A toast says so; the next shake turns it on again. Like the close target, the box then stays off on later launches until turned on again. |
+
+The phone vibrates briefly and a toast confirms each change. A shake is ignored while the tester is
+dragging the box, resizing it or typing in its search field, and one long shake counts once. Only a
+back-and-forth shake counts: a drop, a tap, a step or a push in one direction does not.
+
+- **Availability still rules.** In a build where `setAvailability` does not allow the box, the
+  sensor is never read and shaking does nothing.
+- **Battery.** The accelerometer is read only while one of your Activities is in front and shake is
+  on. It stops as soon as the app goes to the background.
+- **No permission needed.** A device without an accelerometer simply ignores the option.
+- **Accessibility.** Some testers cannot shake a phone. Keep another way in, such as a hidden
+  settings row that calls `setEnabled`.
+
+While shake is on, the panel header shows a **phone button**. A tester taps it to turn the gesture
+off (for example if it goes off by accident) and on again. Their choice lasts until the session
+ends, so nobody can lock themselves out of the next one. Hide the button with
+`setComponentVisible(OGEventBoxComponent.SHAKE_BUTTON, false)`.
+
+The panel also shows a **one-time tip** about the gesture, the first time it opens after the logo
+tip. Hide it, with the other tips, with `OGEventBoxComponent.TIPS`.
+
+Hiding is not the same as ending the session: the log, the expiry and the box's position are kept.
+You can do the same from code with `hide()` and `show(context)`.
+
 ## Other controls
 
 ### Session and status
@@ -425,6 +489,10 @@ Without it, `hasOverlayPermission()` returns `false` and the box behaves as with
 | `OGEventBoxLog.remainingMinutes(context)` | Minutes left (0 when off) |
 | `OGEventBoxLog.updateDebugModeDurationHours(context, 1.0)` | Changes the session length |
 | `OGEventBoxLog.disable()` | Ends the session now |
+| `OGEventBoxLog.hide()` | Hides the box; the session keeps running and recording |
+| `OGEventBoxLog.show(context)` | Shows a hidden box, or starts a session |
+| `OGEventBoxLog.isHidden` / `isHiddenFlow` | Is the box hidden? |
+| `OGEventBoxLog.setShakeEnabled(enabled, canShakeDisabled, canShakeEndSession, sensitivity)` | Shake to show (and hide); see above |
 
 ### Logging
 
@@ -472,7 +540,7 @@ Without it, `hasOverlayPermission()` returns `false` and the box behaves as with
 
 Nothing extra is needed. The library ships its own ProGuard/R8 rules and keeps only the public API
 (`OGEventBoxLog`, `OGEventBoxAnalytics`, `OGEventBoxDebugEvent`, `OGEventBoxBackgroundMode`,
-`OGEventBoxAvailability`, `OGEventBoxComponent`, `OGEventBoxBubbleStyle`, `OGEventBoxValidator`). Your app's own R8 obfuscates the rest.
+`OGEventBoxAvailability`, `OGEventBoxComponent`, `OGEventBoxBubbleStyle`, `OGEventBoxShakeSensitivity`, `OGEventBoxValidator`). Your app's own R8 obfuscates the rest.
 
 The box shows event names and parameters on screen, which may include user data. Always gate it with
 `setAvailability(OGEventBoxAvailability.DEBUG_ONLY)` and never enable it for end users.
@@ -488,6 +556,10 @@ The box shows event names and parameters on screen, which may include user data.
 - A dialog opened later briefly covers the box (about 150 ms) before it lifts back on top.
 - The box re-adds itself when the notification shade or keyboard takes focus, which restarts the
   auto-shrink timer.
+- Shake works only while your app is in front. A hidden box is not remembered across app launches:
+  it shows again when the app restarts with the session still running.
+- With `canShakeEndSession = true`, an accidental shake clears the log and there is no undo. Use
+  `HARD` sensitivity if that happens, or let testers turn the gesture off with the header button.
 
 ## License
 
