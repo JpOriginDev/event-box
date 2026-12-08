@@ -12,6 +12,7 @@ import com.ogmediaapps.eventbox.model.OGEventBoxBackgroundMode
 import com.ogmediaapps.eventbox.model.OGEventBoxBubbleStyle
 import com.ogmediaapps.eventbox.model.OGEventBoxComponent
 import com.ogmediaapps.eventbox.model.OGEventBoxDebugEvent
+import com.ogmediaapps.eventbox.model.OGEventBoxShakeSensitivity
 import com.ogmediaapps.eventbox.view.OGEventBoxOverlay
 import kotlinx.coroutines.flow.StateFlow
 
@@ -39,6 +40,8 @@ object OGEventBoxLog {
         (context.applicationContext as? Application)?.let { OGEventBoxOverlay.install(it) }
         OGEventBoxRepository.resolveAvailability(context)
         OGEventBoxRepository.restoreSession(context)
+        OGEventBoxRepository.shakeOffByTester = OGEventBoxStore.isShakeOffByTester(context)
+        OGEventBoxOverlay.updateShakeListener()
         return this
     }
 
@@ -506,6 +509,85 @@ object OGEventBoxLog {
     }
 
     // =========================================================================
+    // Shake
+    // =========================================================================
+
+    /**
+     * Lets the tester shake the phone to show Event Box. Off by default.
+     *
+     * - No session running: a shake starts one (like [setEnabled]) and shows the box.
+     * - Box hidden (by [hide] or an earlier shake): a shake shows it again.
+     * - Box visible, [canShakeEndSession] true: a shake turns Event Box off completely, as dropping
+     *   the box on the close target does. The session ends and the log is cleared; the next shake
+     *   starts a new session.
+     * - Box visible, [canShakeDisabled] true: a shake hides it. Hiding keeps the session and keeps
+     *   recording events; [show] or another shake brings it back.
+     * - Box visible, both false: a shake opens the panel if it is shrunk to the bubble.
+     *
+     * Only a back-and-forth shake counts: a drop, a tap, a step or a push in one direction does not.
+     *
+     * The phone's accelerometer is only read while the app is in the foreground, and never in a
+     * build where [setAvailability] does not allow the box. No permission is needed. A device
+     * without an accelerometer simply ignores this. Shake is an extra way in, not a replacement:
+     * keep an on-screen way to switch the box on for testers who cannot shake the phone.
+     *
+     * While shake is on, the panel header shows a phone button that lets the tester turn the
+     * gesture off and on again (remembered on the device; hide it with
+     * [OGEventBoxComponent.SHAKE_BUTTON]), and the panel shows a one-time tip about the gesture
+     * ([OGEventBoxComponent.TIPS]).
+     *
+     * ```
+     * OGEventBoxLog.setShakeEnabled(
+     *     enabled = true,
+     *     canShakeDisabled = true,
+     *     canShakeEndSession = false,
+     *     sensitivity = OGEventBoxShakeSensitivity.LIGHT,
+     * )
+     * ```
+     *
+     * @param enabled true to listen for shakes; false stops listening.
+     * @param canShakeDisabled true: a shake also hides a visible box. false (default): a visible
+     *   box stays visible. Ignored, and stored as false, when [enabled] is false.
+     * @param canShakeEndSession true: a shake on a visible box turns Event Box off completely and
+     *   clears the log. Takes precedence over [canShakeDisabled]. false (default): it does not.
+     *   Ignored, and stored as false, when [enabled] is false.
+     * @param sensitivity how hard the phone must be shaken: [OGEventBoxShakeSensitivity.LIGHT],
+     *   [OGEventBoxShakeSensitivity.MEDIUM] (default) or [OGEventBoxShakeSensitivity.HARD].
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun setShakeEnabled(
+        enabled: Boolean,
+        canShakeDisabled: Boolean = false,
+        canShakeEndSession: Boolean = false,
+        sensitivity: OGEventBoxShakeSensitivity = OGEventBoxShakeSensitivity.MEDIUM,
+    ): OGEventBoxLog = apply {
+        OGEventBoxRepository.shakeEnabled = enabled
+        OGEventBoxRepository.canShakeDisabled = enabled && canShakeDisabled
+        OGEventBoxRepository.canShakeEndSession = enabled && canShakeEndSession
+        OGEventBoxRepository.shakeSensitivity = sensitivity
+        OGEventBoxOverlay.updateShakeListener()
+        // Shows or hides the shake button in the header.
+        OGEventBoxOverlay.updateComponents()
+    }
+
+    /** True if a shake on a visible box ends the session. See [setShakeEnabled]. */
+    @JvmStatic
+    fun isCanShakeEndSession(): Boolean = OGEventBoxRepository.canShakeEndSession
+
+    /** How hard a shake must be. See [setShakeEnabled]. */
+    @JvmStatic
+    fun getShakeSensitivity(): OGEventBoxShakeSensitivity = OGEventBoxRepository.shakeSensitivity
+
+    /** True if a shake shows the box. See [setShakeEnabled]. */
+    @JvmStatic
+    fun isShakeEnabled(): Boolean = OGEventBoxRepository.shakeEnabled
+
+    /** True if a shake also hides a visible box. See [setShakeEnabled]. */
+    @JvmStatic
+    fun isCanShakeDisabled(): Boolean = OGEventBoxRepository.canShakeDisabled
+
+    // =========================================================================
     // 4. Session State & Activation Controls
     // =========================================================================
 
@@ -548,6 +630,38 @@ object OGEventBoxLog {
         OGEventBoxOverlay.resetPosition()
         OGEventBoxOverlay.sync()
     }
+
+    /**
+     * Shows the box: brings back a hidden box, or starts a session if none is running (like
+     * [setEnabled]). Does not extend a running session. Returns true if the box is now shown.
+     * Does nothing in a build where [setAvailability] does not allow the box.
+     */
+    @JvmStatic
+    fun show(context: Context): Boolean {
+        if (OGEventBoxRepository.isActive) {
+            OGEventBoxRepository.setHidden(false)
+            return true
+        }
+        return setEnabled(context, true)
+    }
+
+    /**
+     * Hides the box without ending the session: events are still recorded, and the expiry, the
+     * log and the box's position are kept. [show] (or a shake, see [setShakeEnabled]) brings it
+     * back. Does nothing while no session runs. Not remembered across app launches.
+     */
+    @JvmStatic
+    fun hide() {
+        OGEventBoxRepository.setHidden(true)
+    }
+
+    /** True while a running session is hidden with [hide] or a shake. */
+    @get:JvmStatic
+    val isHidden: Boolean get() = OGEventBoxRepository.isHidden
+
+    /** StateFlow emitting [isHidden]. */
+    @get:JvmStatic
+    val isHiddenFlow: StateFlow<Boolean> get() = OGEventBoxRepository.isHiddenFlow
 
     // =========================================================================
     // 5. Event Logging & Stream

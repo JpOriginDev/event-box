@@ -56,6 +56,10 @@
     *;
 }
 
+-keep public enum com.ogmediaapps.eventbox.model.OGEventBoxShakeSensitivity {
+    *;
+}
+
 -keep public class com.ogmediaapps.eventbox.OGEventBoxAnalytics {
     public *;
 }

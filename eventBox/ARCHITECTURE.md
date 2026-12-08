@@ -57,6 +57,10 @@ eventBox/
         OGEventBoxQuery.kt      search: terms, key:value, !exclude, is: keywords
         OGEventBoxFormat.kt     value type tags, +delta time, key/value rows
         OGEventBoxExport.kt     event / log to JSON for copy and share
+      sensor/
+        OGEventBoxShakeAlgorithm.kt  pure-Kotlin shake decision (window, threshold, direction
+                                     changes, cooldown)
+        OGEventBoxShakeDetector.kt   SensorEventListener feeding the algorithm
       validator/
         OGEventBoxValidator.kt  PUBLIC: Firebase limit checks -> warning strings
       viewmodel/
@@ -77,7 +81,7 @@ eventBox/
 ```
 
 Everything is `internal` except `OGEventBoxLog`, `OGEventBoxAnalytics`, `OGEventBoxDebugEvent`,
-`OGEventBoxBackgroundMode` and `OGEventBoxValidator`. Those are the compatibility surface and the
+`OGEventBoxBackgroundMode`, `OGEventBoxShakeSensitivity` and `OGEventBoxValidator`. Those are the compatibility surface and the
 only names kept by ProGuard.
 
 ---
@@ -153,6 +157,19 @@ Activity changes: `isCollapsed`, `isPinned`, `anchorX/anchorY`, `lastSeenIndex` 
 - `OGEventBoxView` is a `FrameLayout` that inflates `og_event_box.xml`. Responsibilities:
   rendering rows, header mirroring for the bubble's side, expand/collapse, drag and snap,
   panel height resize, close target, bubble styling.
+- The overlay shows the box when `isActive && !isHidden`. It also owns the shake detector: the
+  accelerometer listener is registered only while an Activity is started, shake is on and the
+  build's availability allows the box (`applyShakeListener()`, called from `install`, the
+  setter and `onActivityStarted`/`onActivityStopped`). `onShake()` runs on the main thread and
+  ignores shakes while `OGEventBoxView.isBusy` (dragging, resizing, typing in search). With the
+  box visible it calls, in order of precedence: `viewModel.closeTargetDropped()` (exactly the close
+  target's path, so `closedByUser` is remembered too) when `canShakeEndSession`, `setHidden(true)` when
+  `canShakeDisabled`, otherwise `OGEventBoxView.expandFromShake()`. The
+  threshold comes from `OGEventBoxShakeSensitivity` and is applied on every `applyShakeListener()`.
+- The header's shake button sets `OGEventBoxRepository.shakeOffByTester` (stored in
+  `OGEventBoxStore`, loaded at `install`), which also stops the listener. `disable()` and
+  `OGEventBoxStore.clear()` reset it, so it never outlives a session. The shake tip shares
+  `tipView` with the logo tip and has its own seen flag; the logo tip always goes first.
 
 ---
 
@@ -230,10 +247,15 @@ During session
     (system permission dialogs, translucent screens); state lives in the ViewModel
   Dialog opens: focus lost -> 150 ms -> remove + re-add window (back on top)
   Drag/drop: settle -> anchor + store position
+  hide() / shake: isHidden=true -> overlay.sync() -> detach box (session and log kept)
+  show() / shake: isHidden=false -> overlay.sync() -> attach again
+  Shake while off: setEnabled(ctx, true) as above, plus toast and haptic
+  Shake while visible + canShakeEndSession: closeTargetDropped() -> End of session (below)
 
 End of session (any of)
-  close target drop | expiry runnable | setEnabled(false) | install() sees host disabled
-    -> disable(): clear store, reset anchor, isActive=false, clear log + validator, detach box
+  close target drop | shake (canShakeEndSession) | expiry runnable | setEnabled(false) | install() sees host disabled
+    -> disable(): clear store, reset anchor, isActive=false, isHidden=false, clear log + validator,
+       detach box
 ```
 
 ---
@@ -277,6 +299,8 @@ End of session (any of)
   is showing). It is removed when the Activity stops or finishes, and re-added on resume.
 - A ~18 dp margin around the bubble belongs to its window and does not pass touches through.
 - Content-view fallback mode cannot float above dialogs.
+- Shake is foreground-only by design (Android 9+ does not deliver accelerometer events to apps in
+  the background anyway). `isHidden` is in memory only; a new process shows the box again.
 - `install()` needs an `Application` context to register lifecycle callbacks.
 - Validator counters are process-wide and reset on `clear()` / `disable()`.
 - Tests are JVM unit tests (models, ViewModel, validator, fluent API, Java interop). Overlay

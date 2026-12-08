@@ -39,6 +39,12 @@ enum class OGEventBoxComponent {
     /** The unread-count badge on the collapsed bubble. */
     UNREAD_BADGE,
 
-    /** The one-time tip shown the first time the panel opens. */
-    TIPS
+    /** The one-time tips shown the first times the panel opens. */
+    TIPS,
+
+    /**
+     * Header button: lets the tester turn the shake gesture off and on again (remembered). Shown
+     * only while `OGEventBoxLog.setShakeEnabled(true)`.
+     */
+    SHAKE_BUTTON,
 }

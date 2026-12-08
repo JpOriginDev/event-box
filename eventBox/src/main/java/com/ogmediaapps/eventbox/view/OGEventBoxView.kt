@@ -107,6 +107,7 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
     private val clearButton: ImageButton
     private val pinButton: ImageButton
     private val deltaButton: ImageButton
+    private val shakeButton: ImageButton
     private val recycler: RecyclerView
     private val layoutManager: LinearLayoutManager
     private val adapter: OGEventBoxAdapter
@@ -229,6 +230,7 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
         clearButton = findViewById(R.id.og_event_box_clear)
         pinButton = findViewById(R.id.og_event_box_pin)
         deltaButton = findViewById(R.id.og_event_box_delta)
+        shakeButton = findViewById(R.id.og_event_box_shake)
         recycler = findViewById(R.id.og_event_box_list)
         contentContainer = findViewById(R.id.og_event_box_content_container)
         resizeHandle = findViewById(R.id.og_event_box_resize_handle)
@@ -294,6 +296,7 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
 
         clearButton.setOnClickListener { clearWithUndo() }
         setUpDeltaButton()
+        setUpShakeButton()
         setUpSearch()
         resizeHandle.setOnTouchListener(ResizeTouchListener())
         // TalkBack users cannot drag the handle, so expose the reset as its click action.
@@ -434,6 +437,17 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
     /** True while the search field holds focus, i.e. someone may be typing. */
     val isSearchInputFocused: Boolean get() = searchInput.hasFocus() || windowFocusGranted
 
+    /** True while the tester is dragging, resizing or typing in the box, so a shake must not hide it. */
+    val isBusy: Boolean get() = dragInProgress || isHandleDragging || isSearchInputFocused
+
+    /** Opens the panel if it is shrunk to the bubble, as a tap on the bubble would. */
+    fun expandFromShake(): Boolean {
+        if (!viewModel.isCollapsed) return false
+        rememberCollapsed(false)
+        expand(animate = true)
+        return true
+    }
+
     // =========================================================================
     // Delta-time toggle (clock button)
     // =========================================================================
@@ -455,6 +469,34 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
             scheduleAutoShrink()
         }
         updateDeltaButton()
+    }
+
+    private fun setUpShakeButton() {
+        shakeButton.setOnClickListener {
+            val off = !OGEventBoxRepository.shakeOffByTester
+            OGEventBoxRepository.shakeOffByTester = off
+            OGEventBoxStore.setShakeOffByTester(context, off)
+            OGEventBoxOverlay.updateShakeListener()
+            updateShakeButton()
+            safely {
+                Toast.makeText(
+                    context.applicationContext,
+                    if (off) R.string.og_event_box_shake_off_toast else R.string.og_event_box_shake_on_toast,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            scheduleAutoShrink()
+        }
+        updateShakeButton()
+    }
+
+    /** Green while a shake works, plain white while the tester turned it off. */
+    private fun updateShakeButton() {
+        val on = !OGEventBoxRepository.shakeOffByTester
+        shakeButton.setColorFilter(if (on) pinnedTint else iconTint)
+        shakeButton.contentDescription = context.getString(
+            if (on) R.string.og_event_box_shake_turn_off else R.string.og_event_box_shake_turn_on
+        )
     }
 
     /** Green while the "+1.2s" times are shown, plain white while they are hidden. */
@@ -988,7 +1030,7 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
         headerButtonRow.removeAllViews()
         if (isRightSide) {
             // Mirrored for a right-side bubble:
-            // [Scrolling buttons: Clear Pin Share Pause Search Delta] [Title] [Count] [Logo]
+            // [Scrolling buttons: Clear Pin Share Pause Search Delta Shake] [Title] [Count] [Logo]
             headerButtonRow.gravity = Gravity.CENTER_VERTICAL or Gravity.START
             headerButtonRow.addView(clearButton, button(0))
             headerButtonRow.addView(pinButton, button(headerButtonGap))
@@ -996,18 +1038,20 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
             headerButtonRow.addView(pauseButton, button(headerButtonGap))
             headerButtonRow.addView(searchButton, button(headerButtonGap))
             headerButtonRow.addView(deltaButton, button(headerButtonGap))
+            headerButtonRow.addView(shakeButton, button(headerButtonGap))
             header.addView(headerScroll, lp(0, wrap, weight = 1f))
             header.addView(titleView, lp(wrap, wrap))
             header.addView(countView, lp(wrap, wrap, headerCountMargin))
             header.addView(headerIcon, lp(headerIconSize, headerIconSize, headerTitleMargin))
         } else {
-            // [Logo] [Title] [Count] [Scrolling buttons: Delta Search Pause Share Pin Clear]
+            // [Logo] [Title] [Count] [Scrolling buttons: Shake Delta Search Pause Share Pin Clear]
             headerButtonRow.gravity = Gravity.CENTER_VERTICAL or Gravity.END
             header.addView(headerIcon, lp(headerIconSize, headerIconSize))
             header.addView(titleView, lp(wrap, wrap, headerTitleMargin))
             header.addView(countView, lp(wrap, wrap, headerCountMargin))
             header.addView(headerScroll, lp(0, wrap, weight = 1f))
-            headerButtonRow.addView(deltaButton, button(0))
+            headerButtonRow.addView(shakeButton, button(0))
+            headerButtonRow.addView(deltaButton, button(headerButtonGap))
             headerButtonRow.addView(searchButton, button(headerButtonGap))
             headerButtonRow.addView(pauseButton, button(headerButtonGap))
             headerButtonRow.addView(shareButton, button(headerButtonGap))
@@ -1052,7 +1096,7 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
 
     private fun isTitleAllowed() = OGEventBoxLog.isComponentVisible(OGEventBoxComponent.TITLE)
 
-    private val headerButtons get() = listOf(deltaButton, searchButton, pauseButton, shareButton, pinButton, clearButton)
+    private val headerButtons get() = listOf(shakeButton, deltaButton, searchButton, pauseButton, shareButton, pinButton, clearButton)
 
     private fun collapse(animate: Boolean) {
         if (viewModel.isCollapsed) return
@@ -1214,18 +1258,43 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
         scheduleAutoShrink()
     }
 
-    /** The first time the panel ever opens, explain the logo gestures (and the resize handle). */
+    /**
+     * The first time the panel ever opens, explain the logo gestures (and the resize handle). The
+     * next time it opens with shake on, explain the shake gesture. One tip at a time.
+     */
     private fun showGestureTipOnce() {
         if (!OGEventBoxLog.isComponentVisible(OGEventBoxComponent.TIPS)) return
-        if (OGEventBoxStore.isGestureTipSeen(context)) return
-        OGEventBoxStore.setGestureTipSeen(context)
-        tipView.setText(
-            if (OGEventBoxLog.isPanelResizingEnabled()) R.string.og_event_box_tip_with_resize
-            else R.string.og_event_box_tip
-        )
+        val text = when {
+            !OGEventBoxStore.isGestureTipSeen(context) -> {
+                OGEventBoxStore.setGestureTipSeen(context)
+                context.getString(
+                    if (OGEventBoxLog.isPanelResizingEnabled()) R.string.og_event_box_tip_with_resize
+                    else R.string.og_event_box_tip
+                )
+            }
+            OGEventBoxRepository.shakeEnabled && !OGEventBoxRepository.shakeOffByTester &&
+                !OGEventBoxStore.isShakeTipSeen(context) -> {
+                OGEventBoxStore.setShakeTipSeen(context)
+                shakeTipText()
+            }
+            else -> return
+        }
+        tipView.text = text
         tipView.isVisible = true
         hideTipAction.cancel()
         hideTipAction.schedule(TIP_DURATION_MS)
+    }
+
+    private fun shakeTipText(): String {
+        val gesture = context.getString(
+            when {
+                OGEventBoxRepository.canShakeEndSession -> R.string.og_event_box_tip_shake_end
+                OGEventBoxRepository.canShakeDisabled -> R.string.og_event_box_tip_shake_hide
+                else -> R.string.og_event_box_tip_shake_open
+            }
+        )
+        return if (shakeButton.isVisible) context.getString(R.string.og_event_box_tip_shake_button, gesture)
+        else gesture
     }
 
     private fun hideGestureTip() {
@@ -1327,6 +1396,9 @@ internal class OGEventBoxView(context: Context, private val viewModel: OGEventBo
         searchButton.isVisible = OGEventBoxLog.isSearchButtonVisible()
         deltaButton.isVisible = OGEventBoxLog.isDeltaTimeButtonVisible()
         updateDeltaButton()
+        shakeButton.isVisible = OGEventBoxRepository.shakeEnabled &&
+            OGEventBoxLog.isComponentVisible(OGEventBoxComponent.SHAKE_BUTTON)
+        updateShakeButton()
         // A hidden search button must not leave a filter or an open search bar behind.
         if (!searchButton.isVisible) releaseSearchFocus()
         // With no pin button the host's default is final; otherwise it only sets the start state.

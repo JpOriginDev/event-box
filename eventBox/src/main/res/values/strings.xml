@@ -88,4 +88,22 @@
     <!-- One-time gesture tip shown the first time the panel opens. -->
     <string name="og_event_box_tip">Tip: tap the logo to shrink · long-press it to change transparency</string>
     <string name="og_event_box_tip_with_resize">Tip: tap the logo to shrink · long-press it to change transparency · drag the bar at the bottom to resize, double-tap it to reset</string>
+
+    <!-- Toasts after a shake (setShakeEnabled). -->
+    <string name="og_event_box_shake_enabled">Event Box on for %1$d min</string>
+    <string name="og_event_box_shake_shown">Event Box shown</string>
+    <string name="og_event_box_shake_hidden">Event Box hidden, still recording · shake to show</string>
+    <string name="og_event_box_shake_ended">Event Box off, log cleared · shake to turn on</string>
+
+    <!-- Header button that turns the shake gesture on or off for this tester. -->
+    <string name="og_event_box_shake_turn_off">Turn off the shake gesture for Event Box</string>
+    <string name="og_event_box_shake_turn_on">Turn on the shake gesture for Event Box</string>
+    <string name="og_event_box_shake_on_toast">Shake gesture: on</string>
+    <string name="og_event_box_shake_off_toast">Shake gesture: off</string>
+
+    <!-- One-time tip shown the first time the panel opens with shake on. -->
+    <string name="og_event_box_tip_shake_open">Tip: shake the phone to open Event Box</string>
+    <string name="og_event_box_tip_shake_hide">Tip: shake the phone to hide or show Event Box</string>
+    <string name="og_event_box_tip_shake_end">Tip: shake the phone to turn Event Box off (clears the log) or on</string>
+    <string name="og_event_box_tip_shake_button">%1$s · tap the phone button to turn shake off</string>
 </resources>

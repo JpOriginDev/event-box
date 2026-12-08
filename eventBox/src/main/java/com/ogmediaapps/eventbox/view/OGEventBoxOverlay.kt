@@ -9,13 +9,18 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
+import com.ogmediaapps.eventbox.OGEventBoxLog
+import com.ogmediaapps.eventbox.R
 import com.ogmediaapps.eventbox.data.OGEventBoxRepository
 import com.ogmediaapps.eventbox.model.OGEventBoxBackgroundMode
+import com.ogmediaapps.eventbox.sensor.OGEventBoxShakeDetector
 import com.ogmediaapps.eventbox.viewmodel.OGEventBoxViewModel
 import com.ogmediaapps.eventbox.safeOr
 import com.ogmediaapps.eventbox.safely
@@ -51,8 +56,15 @@ internal object OGEventBoxOverlay : Application.ActivityLifecycleCallbacks {
     }
     private val raiseRunnable = Runnable { raiseAboveNewWindows() }
 
+    /** Created on first use, so nothing sensor-related exists while shake is off. */
+    private var shakeDetector: OGEventBoxShakeDetector? = null
+
     init {
-        OGEventBoxRepository.onStateChangedListener = { sync() }
+        OGEventBoxRepository.onStateChangedListener = {
+            sync()
+            // Ending a session turns a tester's "shake off" back on.
+            updateShakeListener()
+        }
     }
 
     fun install(application: Application) {
@@ -64,21 +76,116 @@ internal object OGEventBoxOverlay : Application.ActivityLifecycleCallbacks {
         application.registerActivityLifecycleCallbacks(this)
     }
 
+    /** True when the box should be on screen: a session runs and it is not hidden. */
+    private val shouldShow: Boolean
+        get() = OGEventBoxRepository.isActive && !OGEventBoxRepository.isHidden
+
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     fun resetPosition() {
         viewModel.resetSessionState()
     }
 
-    /** Attaches or removes the box so it matches [OGEventBoxRepository.isActive]. Safe from any thread. */
+    /**
+     * Attaches or removes the box so it matches [OGEventBoxRepository.isActive] and
+     * [OGEventBoxRepository.isHidden]. Safe from any thread.
+     */
     fun sync() {
         safely {
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                if (OGEventBoxRepository.isActive) attach() else detach()
+                if (shouldShow) attach() else detach()
             } else {
-                mainHandler.post { if (OGEventBoxRepository.isActive) attach() else detach() }
+                mainHandler.post { if (shouldShow) attach() else detach() }
             }
         }
+    }
+
+    // =========================================================================
+    // Shake
+    // =========================================================================
+
+    /**
+     * Starts or stops the shake listener. It runs only while shake is on, the box is allowed in
+     * this build and the app is in the foreground. Safe from any thread.
+     */
+    fun updateShakeListener() {
+        safely {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applyShakeListener()
+            } else {
+                mainHandler.post { applyShakeListener() }
+            }
+        }
+    }
+
+    private fun applyShakeListener() {
+        val context = appContext
+        val wanted = context != null && startedCount > 0 &&
+            OGEventBoxRepository.shakeEnabled && !OGEventBoxRepository.shakeOffByTester &&
+            OGEventBoxRepository.debugModeEnabled
+        if (wanted && context != null) {
+            val detector = shakeDetector ?: OGEventBoxShakeDetector { onShake() }.also { shakeDetector = it }
+            detector.thresholdMs2 = OGEventBoxRepository.shakeSensitivity.thresholdMs2
+            detector.start(context)
+        } else {
+            shakeDetector?.stop()
+        }
+    }
+
+    /** Main thread. What a shake does depends on the box's state; see the README. */
+    private fun onShake() {
+        val context = appContext ?: return
+        if (!OGEventBoxRepository.shakeEnabled || OGEventBoxRepository.shakeOffByTester ||
+            !OGEventBoxRepository.debugModeEnabled
+        ) {
+            return
+        }
+        // Never pull the box away from under a finger or a keyboard.
+        if (view?.isBusy == true) return
+        when {
+            !OGEventBoxRepository.isActive -> {
+                if (OGEventBoxLog.setEnabled(context, true)) {
+                    val minutes = OGEventBoxRepository.remainingMinutes(context)
+                    confirmShown(context.getString(R.string.og_event_box_shake_enabled, minutes))
+                }
+            }
+            OGEventBoxRepository.isHidden -> {
+                if (OGEventBoxRepository.setHidden(false)) {
+                    confirmShown(context.getString(R.string.og_event_box_shake_shown))
+                }
+            }
+            OGEventBoxRepository.canShakeEndSession -> {
+                // Same as dropping the box on the close target; give the haptic while it is attached.
+                view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                viewModel.closeTargetDropped(context)
+                showToast(context.getString(R.string.og_event_box_shake_ended))
+            }
+            OGEventBoxRepository.canShakeDisabled -> {
+                // The box is about to go, so give the haptic while it is still attached.
+                view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if (OGEventBoxRepository.setHidden(true)) {
+                    showToast(context.getString(R.string.og_event_box_shake_hidden))
+                }
+            }
+            // Visible, and a shake may not hide it: open the panel if it is shrunk to the bubble.
+            else -> {
+                val box = view
+                if (box != null && box.expandFromShake()) {
+                    box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                }
+            }
+        }
+    }
+
+    private fun confirmShown(message: String) {
+        // The window was just added; post so the haptic runs once the view is attached.
+        view?.let { box -> box.post { box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
+        showToast(message)
+    }
+
+    private fun showToast(message: String) {
+        val context = appContext ?: return
+        safely { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
     }
 
     /** Updates the resizing controls in the active view, if attached. Safe from any thread. */
@@ -255,6 +362,7 @@ internal object OGEventBoxOverlay : Application.ActivityLifecycleCallbacks {
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
     override fun onActivityStarted(activity: Activity) {
         startedCount++
+        if (startedCount == 1) applyShakeListener()
     }
 
     override fun onActivityStopped(activity: Activity) {
@@ -264,8 +372,12 @@ internal object OGEventBoxOverlay : Application.ActivityLifecycleCallbacks {
             currentActivity = null
             if (OGEventBoxRepository.isActive) sync() else detach()
         }
-        // Last Activity gone: the app is in the background, so hand over to the overlay if allowed.
-        if (startedCount == 0) sync()
+        // Last Activity gone: the app is in the background, so hand over to the overlay if allowed,
+        // and stop listening for shakes (Android 9+ would not deliver them anyway).
+        if (startedCount == 0) {
+            sync()
+            applyShakeListener()
+        }
     }
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
     override fun onActivityDestroyed(activity: Activity) {

@@ -1,6 +1,7 @@
 package com.ogmediaapps.eventbox;
 
 import android.widget.ImageView;
+import com.ogmediaapps.eventbox.model.OGEventBoxShakeSensitivity;
 
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -119,5 +120,29 @@ public class OGEventBoxJavaInteropTest {
         OGEventBoxLog.setMaxEvents(OGEventBoxLog.MAX_EVENTS)
             .setDetectDuplicates(true)
             .setDuplicateWindowMs(500L);
+    }
+
+    @Test
+    public void testJavaShakeOverloads() {
+        OGEventBoxLog.setShakeEnabled(true);
+        assertTrue(OGEventBoxLog.isShakeEnabled());
+        assertFalse(OGEventBoxLog.isCanShakeDisabled());
+
+        OGEventBoxLog.setShakeEnabled(true, true).setPanelAlpha(1f);
+        assertTrue(OGEventBoxLog.isCanShakeDisabled());
+
+        OGEventBoxLog.setShakeEnabled(true, false, true);
+        assertTrue(OGEventBoxLog.isCanShakeEndSession());
+
+        OGEventBoxLog.setShakeEnabled(true, false, false, OGEventBoxShakeSensitivity.LIGHT);
+        assertEquals(OGEventBoxShakeSensitivity.LIGHT, OGEventBoxLog.getShakeSensitivity());
+        assertFalse(OGEventBoxLog.isCanShakeEndSession());
+
+        OGEventBoxLog.hide();
+        assertFalse(OGEventBoxLog.isHidden());
+
+        OGEventBoxLog.setShakeEnabled(false);
+        assertFalse(OGEventBoxLog.isShakeEnabled());
+        assertFalse(OGEventBoxLog.isCanShakeDisabled());
     }
 }

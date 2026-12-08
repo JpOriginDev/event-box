@@ -9,6 +9,7 @@ import com.ogmediaapps.eventbox.model.OGEventBoxBackgroundMode
 import com.ogmediaapps.eventbox.model.OGEventBoxComponent
 import com.ogmediaapps.eventbox.model.OGEventBoxDebugEvent
 import com.ogmediaapps.eventbox.model.OGEventBoxPosition
+import com.ogmediaapps.eventbox.model.OGEventBoxShakeSensitivity
 import com.ogmediaapps.eventbox.safeOr
 import com.ogmediaapps.eventbox.safely
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,34 @@ internal object OGEventBoxRepository {
     private val _isActive = MutableStateFlow(false)
     val isActive: Boolean get() = _isActive.value
     val isActiveFlow: StateFlow<Boolean> = _isActive.asStateFlow()
+
+    /**
+     * True while a running session is hidden (by `hide()` or a shake): the box is off screen but
+     * events are still recorded. Not persisted; a new session always starts visible.
+     */
+    private val _isHidden = MutableStateFlow(false)
+    val isHidden: Boolean get() = _isHidden.value
+    val isHiddenFlow: StateFlow<Boolean> = _isHidden.asStateFlow()
+
+    /** True: the overlay listens for shakes while the app is in the foreground. */
+    @Volatile
+    var shakeEnabled = false
+
+    /** True: a shake also hides a visible box. Only meaningful while [shakeEnabled]. */
+    @Volatile
+    var canShakeDisabled = false
+
+    /** True: a shake on a visible box ends the session. Only meaningful while [shakeEnabled]. */
+    @Volatile
+    var canShakeEndSession = false
+
+    /** How hard a shake must be. Only meaningful while [shakeEnabled]. */
+    @Volatile
+    var shakeSensitivity = OGEventBoxShakeSensitivity.MEDIUM
+
+    /** True when the tester turned shake off with the header button. Loaded at install. */
+    @Volatile
+    var shakeOffByTester = false
 
     @Volatile
     var debugModeEnabled = false
@@ -321,6 +350,8 @@ internal object OGEventBoxRepository {
         appContext?.let { OGEventBoxStore.clear(it) }
         val wasActive = _isActive.value
         _isActive.value = false
+        _isHidden.value = false
+        shakeOffByTester = false
         clear()
         if (wasActive) Log.d(TAG, "OGEventBox disabled")
         onStateChangedListener?.invoke()
@@ -342,15 +373,35 @@ internal object OGEventBoxRepository {
             return
         }
         _isActive.value = true
+        // Switching a session on is a request to see the box.
+        _isHidden.value = false
         expiryHandler.removeCallbacks(expiryRunnable)
         expiryHandler.postDelayed(expiryRunnable, remaining)
         onStateChangedListener?.invoke()
+    }
+
+    /**
+     * Hides or shows the box of the running session without ending it, so the log, the expiry and
+     * the box's position are kept. Hiding does nothing while no session runs. Returns true if the
+     * state changed.
+     */
+    fun setHidden(hidden: Boolean): Boolean {
+        if (hidden && !isActive) return false
+        if (_isHidden.value == hidden) return false
+        _isHidden.value = hidden
+        onStateChangedListener?.invoke()
+        return true
     }
 
     /** JVM unit tests only: flips the session on without a Context, timer or SharedPreferences. */
     @androidx.annotation.VisibleForTesting
     internal fun setActiveForTest(active: Boolean) {
         _isActive.value = active
+        // Same as disable(): a session that ends is never left hidden.
+        if (!active) {
+            _isHidden.value = false
+            shakeOffByTester = false
+        }
     }
 
     const val MIN_PANEL_ALPHA = 0.6f

@@ -107,6 +107,14 @@
                     android:src="@drawable/og_event_box_ic_timer"
                     android:tint="@color/og_event_box_accent" />
 
+                <!-- Turns the shake gesture on or off. Only shown while the app enables shake. -->
+                <ImageButton
+                    android:id="@+id/og_event_box_shake"
+                    style="@style/OGEventBox.HeaderButton"
+                    android:contentDescription="@string/og_event_box_shake_turn_off"
+                    android:src="@drawable/og_event_box_ic_shake"
+                    android:visibility="gone" />
+
                 <ImageButton
                     android:id="@+id/og_event_box_search"
                     style="@style/OGEventBox.HeaderButton"

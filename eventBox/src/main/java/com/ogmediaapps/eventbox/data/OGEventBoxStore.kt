@@ -20,6 +20,7 @@ internal object OGEventBoxStore {
     // One-time onboarding flags. Kept across debug-mode sessions, so clear() leaves them alone.
     private const val KEY_GESTURE_TIP_SEEN = "og_event_box_gesture_tip_seen"
     private const val KEY_RESIZE_USED = "og_event_box_resize_used"
+    private const val KEY_SHAKE_TIP_SEEN = "og_event_box_shake_tip_seen"
 
     // Panel preferences the tester picked. Also kept across sessions.
     private const val KEY_PANEL_HEIGHT_DP = "og_event_box_panel_height_dp"
@@ -27,6 +28,7 @@ internal object OGEventBoxStore {
     private const val KEY_SHOW_DELTA = "og_event_box_show_delta"
     private const val KEY_USER_COLLAPSED = "og_event_box_user_collapsed"
     private const val KEY_CLOSED_BY_USER = "og_event_box_closed_by_user"
+    private const val KEY_SHAKE_OFF_BY_TESTER = "og_event_box_shake_off_by_tester"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -66,6 +68,27 @@ internal object OGEventBoxStore {
 
     fun setGestureTipSeen(context: Context) {
         safely { prefs(context).edit { putBoolean(KEY_GESTURE_TIP_SEEN, true) } }
+    }
+
+    /** Whether the one-time shake tip was already shown. */
+    fun isShakeTipSeen(context: Context): Boolean = safeOr(true) {
+        prefs(context).getBoolean(KEY_SHAKE_TIP_SEEN, false)
+    }
+
+    fun setShakeTipSeen(context: Context) {
+        safely { prefs(context).edit { putBoolean(KEY_SHAKE_TIP_SEEN, true) } }
+    }
+
+    /**
+     * True when the tester turned the shake gesture off with the header button. Cleared when the
+     * session ends (see [clear]).
+     */
+    fun isShakeOffByTester(context: Context): Boolean = safeOr(false) {
+        prefs(context).getBoolean(KEY_SHAKE_OFF_BY_TESTER, false)
+    }
+
+    fun setShakeOffByTester(context: Context, off: Boolean) {
+        safely { prefs(context).edit { putBoolean(KEY_SHAKE_OFF_BY_TESTER, off) } }
     }
 
     /** Whether the user has ever dragged the bottom resize handle; until then it pulses on open. */
@@ -155,6 +178,8 @@ internal object OGEventBoxStore {
                 remove(KEY_EXPIRY_AT)
                 remove(KEY_BUBBLE_ON_RIGHT)
                 remove(KEY_BUBBLE_Y_RATIO)
+                // Shake off lasts one session, so a tester can never lock themselves out.
+                remove(KEY_SHAKE_OFF_BY_TESTER)
             }
         }
     }
